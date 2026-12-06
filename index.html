@@ -1,0 +1,331 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agente Orquestado OpenAlex</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: sobrio, de laboratorio; IDEA: cuaderno de orquestación — el plan del coordinador visible como diagrama;
+   PICTURE: tres nodos (Coordinador → Búsqueda → Síntesis) que se encienden; COLOUR: blanco, negro, hormigón, amarillo de seguridad;
+   TYPE: Hanken Grotesk; LAYOUT: columna de consulta + panel de orquestación, resultados debajo. */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1a1a19);--ink:light-dark(#111,#eceae4);--mut:light-dark(#5b5b57,#a9a79f);--pl:light-dark(#d8d8d4,#2c2c2a);--pl2:light-dark(#f0f0ed,#232321);--ac:#ffe600;--ok:light-dark(#0a7a3d,#5fd18f);--er:light-dark(#b3261e,#ff8a80)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px)}.wrap{max-width:1240px;margin:0 auto}
+h1,h2,h3{line-height:1.08;margin:0;text-wrap:balance;font-weight:700}
+a{color:inherit}button,input,select,textarea{font:inherit;font-size:16px;color:inherit}
+:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header.band{border-bottom:1px solid var(--pl);padding-bottom:20px}
+header h1{font-size:clamp(28px,4vw,44px)}
+header p{margin:8px 0 0;color:var(--mut);max-width:70ch}
+</style>
+<header class="band"><div class="wrap">
+  <h1>Agente orquestado de consulta científica</h1>
+  <p>Un coordinador interpreta tu pregunta, delega la búsqueda en OpenAlex a un agente especializado y entrega los datos a un agente de síntesis que solo afirma lo que puede citar.</p>
+</div></header>
+
+<style>
+.top{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:clamp(20px,3vw,40px);align-items:start}
+@media(max-width:860px){.top{grid-template-columns:minmax(0,1fr)}}
+label{display:block;font-weight:500;margin:0 0 6px}
+textarea,input[type=text],input[type=password],select{width:100%;padding:12px 14px;border:1.5px solid var(--ink);border-radius:4px;background:var(--bg)}
+textarea{min-height:92px;resize:vertical}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 16px}
+.chip{border:1px solid var(--pl);background:var(--pl2);padding:8px 12px;border-radius:999px;cursor:pointer;font-size:14px;min-height:40px}
+.chip:hover{border-color:var(--ink)}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:14px}
+.chk{display:flex;gap:8px;align-items:center;min-height:44px}.chk input{width:20px;height:20px}
+details{border:1px solid var(--pl);border-radius:4px;padding:10px 14px;margin-bottom:16px}
+summary{cursor:pointer;font-weight:500;min-height:28px}
+details p{font-size:14px;color:var(--mut);margin:8px 0}
+.go{background:var(--ac);color:#111;border:2px solid #111;padding:12px 22px;font-weight:700;border-radius:4px;cursor:pointer;min-height:48px}
+.go:disabled{opacity:.55;cursor:wait}
+.small{font-size:14px;color:var(--mut)}
+</style>
+<section class="band"><div class="wrap top">
+  <form id="f">
+    <label for="q">Pregunta de investigación</label>
+    <textarea id="q" placeholder="Ej.: Publicaciones recientes sobre inteligencia artificial y educación superior en Ecuador"></textarea>
+    <div class="chips" id="ex"></div>
+    <div class="opts">
+      <div><label for="n">Publicaciones a analizar</label>
+        <select id="n"><option>10</option><option selected>15</option><option>25</option></select></div>
+      <div><label for="ord">Orden</label>
+        <select id="ord"><option value="auto">Lo decide el coordinador</option><option value="rel">Relevancia</option><option value="cit">Más citadas</option><option value="rec">Más recientes</option></select></div>
+      <div class="chk"><input type="checkbox" id="oa"><label for="oa" style="margin:0">Solo acceso abierto</label></div>
+    </div>
+    <details id="kd"><summary>Clave de API de OpenAlex (recomendada)</summary>
+      <p>Desde febrero de 2026 OpenAlex pide una clave gratuita; sin ella el cupo diario es muy pequeño. Créala en openalex.org/settings/api. Se guarda solo en este navegador y nunca aparece en el registro.</p>
+      <input type="password" id="key" autocomplete="off" placeholder="api_key">
+    </details>
+    <button class="go" id="go" type="submit">Consultar</button>
+    <p class="small" id="msg" role="status" aria-live="polite"></p>
+  </form>
+
+  <style>
+  .orch{border:1.5px solid var(--ink);border-radius:6px;padding:18px;background:var(--pl2)}
+  .orch h2{font-size:20px;margin-bottom:12px}
+  .fig{position:relative;min-height:230px}
+  .fig svg{position:absolute;inset:0;width:100%;height:100%}
+  .node rect{fill:var(--bg);stroke:var(--ink);stroke-width:1.5}
+  .node text{fill:var(--ink);font:600 14px "Hanken Grotesk",sans-serif}
+  .node .sub{font-weight:400;font-size:12px;fill:var(--mut)}
+  .node.run rect{fill:var(--ac);stroke:#111}.node.run text{fill:#111}
+  .node.done rect{stroke:var(--ok);stroke-width:2.5}
+  .node.err rect{stroke:var(--er);stroke-width:2.5}
+  .edge{stroke:var(--mut);stroke-width:1.5;fill:none;marker-end:url(#ar)}
+  .edge.on{stroke:var(--ink);stroke-dasharray:6 5;animation:dash 1s linear infinite}
+  @keyframes dash{to{stroke-dashoffset:-22}}
+  ol.log{list-style:none;margin:12px 0 0;padding:0;max-height:260px;overflow:auto;font-size:13.5px;border-top:1px solid var(--pl)}
+  ol.log li{padding:7px 0;border-bottom:1px solid var(--pl);display:grid;grid-template-columns:5.2em 6.6em minmax(0,1fr);gap:8px}
+  ol.log .t{color:var(--mut);font-variant-numeric:tabular-nums}
+  ol.log .w{font-weight:700}
+  ol.log code{font-size:12px;overflow-wrap:anywhere;color:var(--mut)}
+  </style>
+  <aside class="orch" aria-label="Orquestación">
+    <h2>Orquestación</h2>
+    <div class="fig"><svg id="dg" role="img" aria-label="Diagrama: Coordinador delega en Agente de búsqueda y Agente de síntesis"></svg></div>
+    <ol class="log" id="log"><li><span class="t">—</span><span class="w">Sistema</span><span>Esperando una pregunta.</span></li></ol>
+  </aside>
+</div></section>
+
+<style>
+#res{border-top:1px solid var(--pl)}
+#res[hidden]{display:none}
+.plan{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 22px}
+.plan span{background:var(--pl);padding:5px 10px;border-radius:3px;font-size:14px}
+.syn{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:clamp(20px,3vw,40px)}
+@media(max-width:860px){.syn{grid-template-columns:minmax(0,1fr)}}
+.syn h2{font-size:clamp(24px,3vw,32px);margin-bottom:12px}
+.syn p{max-width:70ch;margin:0 0 12px}
+sup a{text-decoration:none;font-weight:700;padding:0 1px}
+.bars{display:grid;gap:6px;margin-top:8px}
+.bar{display:grid;grid-template-columns:3.2em minmax(0,1fr) 4.5em;gap:8px;align-items:center;font-size:14px}
+.bar i{display:block;height:14px;background:var(--ink);border-radius:2px}
+.bar b{font-weight:500;text-align:right;font-variant-numeric:tabular-nums}
+.verif{border-left:4px solid var(--ac);padding:8px 12px;background:var(--pl2);font-size:14px;margin-top:14px}
+table{width:100%;border-collapse:collapse;margin-top:12px;font-size:15px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--pl);vertical-align:top}
+th{font-weight:700;border-bottom:1.5px solid var(--ink)}
+td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.refs{padding-left:1.6em}.refs li{margin-bottom:8px;overflow-wrap:anywhere}
+.refs li:target{background:var(--ac);color:#111}
+.cp{border:1.5px solid var(--ink);background:var(--bg);padding:8px 14px;border-radius:4px;cursor:pointer;min-height:44px;margin-top:6px}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:6.5em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6em;margin-inline-start:-6.5em;color:var(--mut)}.stack td:empty{display:none}}
+</style>
+<section class="band" id="res" hidden><div class="wrap">
+  <h3 style="font-size:16px;color:var(--mut);font-weight:500">Plan del coordinador</h3>
+  <div class="plan" id="plan"></div>
+  <div class="syn">
+    <div><h2>Síntesis</h2><div id="syn"></div><div class="verif" id="ver"></div></div>
+    <div><h3 style="font-size:18px">Publicaciones por año (total en OpenAlex)</h3><div class="bars" id="yrs"></div></div>
+  </div>
+  <h2 style="font-size:24px;margin-top:36px">Publicaciones recuperadas</h2>
+  <div class="scroll"><table class="stack"><thead><tr><th>#</th><th>Título</th><th>Autores</th><th>Año</th><th>Fuente</th><th>Citas</th><th>Enlace</th></tr></thead><tbody id="tb"></tbody></table></div>
+  <h2 style="font-size:24px;margin-top:36px">Referencias</h2>
+  <button class="cp" id="cp" type="button">Copiar referencias</button>
+  <ol class="refs" id="refs"></ol>
+</div></section>
+
+<style>footer.band{border-top:1px solid var(--pl);color:var(--mut);font-size:14px}</style>
+<footer class="band"><div class="wrap">Datos: <a href="https://openalex.org">OpenAlex</a> (CC0), consultados en vivo desde tu navegador. Prototipo de la actividad práctica del taller «De la IA Generativa a los Agentes Orquestados», Congreso Conexión IA 2026 (UCE). La síntesis es automática y basada en reglas: solo resume los metadatos recuperados.</div></footer>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const API='https://api.openalex.org';
+const NOW=new Date().getFullYear();
+const EX=['Publicaciones recientes sobre inteligencia artificial y educación superior en Ecuador','Artículos más citados sobre IA generativa e integridad académica','Gobernanza de la inteligencia artificial en universidades desde 2022','Agentes de IA en investigación científica, acceso abierto'];
+$('ex').innerHTML=EX.map((e,i)=>`<button type="button" class="chip" data-i="${i}">${esc(e)}</button>`).join('');
+$('ex').addEventListener('click',e=>{const b=e.target.closest('.chip');if(b){$('q').value=EX[b.dataset.i];$('q').focus();}});
+try{$('key').value=localStorage.getItem('oa_key')||'';}catch(e){}
+
+/* ---------- Diagrama de orquestación ---------- */
+const dg=$('dg');
+const NODES=[{id:'coord',t:'Coordinador',s:'interpreta y delega'},{id:'busq',t:'Agente de búsqueda',s:'OpenAlex /works'},{id:'sint',t:'Agente de síntesis',s:'resume y cita'}];
+const st={coord:'',busq:'',sint:''},ed={a:'',b:'',c:''};
+function draw(){
+  const W=dg.clientWidth||400,H=dg.clientHeight||230,bw=Math.min(190,W*0.44),bh=52;
+  const P={coord:[W/2-bw/2,10],busq:[8,H-bh-10],sint:[W-bw-8,H-bh-10]};
+  const n=k=>{const[x,y]=P[k],o=NODES.find(z=>z.id===k);const tt=W<460?o.t.replace('Agente de b','B').replace('Agente de s','S'):o.t;return `<g class="node ${st[k]}"><rect x="${x}" y="${y}" width="${bw}" height="${bh}" rx="5"/><text x="${x+12}" y="${y+22}">${tt}</text><text class="sub" x="${x+12}" y="${y+40}">${o.s}</text></g>`};
+  const cx=W/2,cy=10+bh,bx=8+bw/2,sx=W-8-bw/2,by=H-bh-10;
+  dg.innerHTML=`<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+  <path class="edge ${ed.a}" d="M${cx-20} ${cy} C${cx-20} ${cy+40},${bx} ${by-40},${bx} ${by-2}"/>
+  <path class="edge ${ed.b}" d="M${8+bw} ${by+bh/2} L${W-bw-10} ${by+bh/2}"/>
+  <path class="edge ${ed.c}" d="M${sx} ${by-2} C${sx} ${by-40},${cx+20} ${cy+40},${cx+20} ${cy+2}"/>
+  ${n('coord')}${n('busq')}${n('sint')}`;
+}
+const ro=new ResizeObserver(draw);ro.observe(dg);draw();
+const set=(k,v)=>{st[k]=v;draw();};const edge=(k,v)=>{ed[k]=v;draw();};
+
+/* ---------- Registro ---------- */
+const log=$('log');
+function L(who,html){const t=new Date().toLocaleTimeString('es-EC',{hour12:false});log.insertAdjacentHTML('beforeend',`<li><span class="t">${t}</span><span class="w">${esc(who)}</span><span>${html}</span></li>`);log.scrollTop=log.scrollHeight;}
+
+/* ---------- Coordinador: interpreta la pregunta ---------- */
+const COUNTRIES={ecuador:'EC',colombia:'CO','perú':'PE',peru:'PE','méxico':'MX',mexico:'MX',chile:'CL',argentina:'AR','españa':'ES',espana:'ES',brasil:'BR',bolivia:'BO',uruguay:'UY',venezuela:'VE','latinoamérica':'LATAM','américa latina':'LATAM',latinoamerica:'LATAM'};
+const LATAM='AR|BO|BR|CL|CO|CR|CU|DO|EC|GT|HN|MX|NI|PA|PE|PY|SV|UY|VE';
+const STOP=new Set('publicaciones publicación artículos artículo estudios estudio investigaciones investigación trabajos papers literatura sobre acerca de del la las el los en y o e con para por un una unos unas que se su sus al lo a desde entre hasta recientes reciente últimos ultimos años año más mas citadas citados citadas influyentes recientemente acceso abierto open access hoy actuales actual nuevas nuevos cuáles cuales qué que quiero busca buscar encuentra muestra dame lista'.split(' '));
+const GEN=new Set('análisis analisis estudio uso aplicación aplicacion efecto efectos tipo tipos modelo modelos método metodo métodos enfoque propuesta caso casos sistema sistemas evaluación basado basada basados basadas mediante través nivel niveles forma formas papel rol'.split(' '));
+const EN={'inteligencia artificial generativa':'generative artificial intelligence','ia generativa':'generative AI','inteligencia artificial':'artificial intelligence','aprendizaje automático':'machine learning','aprendizaje profundo':'deep learning','educación superior':'higher education','integridad académica':'academic integrity','gobernanza':'governance','universidades':'universities','universidad':'university','educación':'education','ética':'ethics','agentes':'agents','investigación científica':'scientific research','estudiantes':'students','docentes':'teachers','evaluación':'assessment','salud':'health','modelos de lenguaje':'language models','ia':'AI'};
+function plan(q,opt){
+  const low=q.toLowerCase();const p={q,filters:[],notes:[]};
+  let m;
+  if((m=low.match(/entre\s+(\d{4})\s+y\s+(\d{4})/))){p.y0=+m[1];p.y1=+m[2];}
+  else if((m=low.match(/(?:desde|a partir de|después de)\s+(?:el\s+)?(\d{4})/))){p.y0=+m[1];}
+  else if((m=low.match(/[úu]ltimos?\s+(\d{1,2})\s+años/))){p.y0=NOW-(+m[1])+1;}
+  else if(/reciente|actual|nuev/.test(low)){p.y0=NOW-2;p.notes.push('«recientes» = últimos 3 años');}
+  else if((m=low.match(/\b(19|20)\d{2}\b/))){p.y0=p.y1=+m[0];}
+  if(p.y0||p.y1){const a=p.y0||1900,b=p.y1||NOW;p.filters.push(`publication_year:${a===b?a:a+'-'+b}`);}
+  for(const[k,c]of Object.entries(COUNTRIES)){if(low.includes(k)){p.country=c;p.cname=k[0].toUpperCase()+k.slice(1);break;}}
+  if(p.country)p.filters.push(`authorships.institutions.country_code:${p.country==='LATAM'?LATAM:p.country}`);
+  if(opt.oa||/acceso abierto|open access/.test(low)){p.filters.push('is_oa:true');p.oa=true;}
+  p.filters.push('type:article|review|book-chapter|preprint');
+  const ord=opt.ord!=='auto'?opt.ord:/citad|influyent|impacto/.test(low)?'cit':/reciente|[úu]ltim/.test(low)?'rec':'rel';
+  p.ord=ord;p.sort=ord==='cit'?'cited_by_count:desc':ord==='rec'?'publication_date:desc':'';
+  let t=low.replace(/entre\s+\d{4}\s+y\s+\d{4}|(desde|a partir de|después de)\s+(el\s+)?\d{4}|[úu]ltimos?\s+\d{1,2}\s+años|\b(19|20)\d{2}\b/g,' ');
+  for(const k of Object.keys(COUNTRIES))t=t.split(k).join(' ');
+  const phrases=[];const tr=[];
+  for(const[es,en]of Object.entries(EN).sort((a,b)=>b[0].length-a[0].length)){
+    const re=new RegExp(`(^|[^\\p{L}])${es}(?=[^\\p{L}]|$)`,'u');
+    if(re.test(t)){phrases.push(es);tr.push(en);t=t.replace(re,' ');}
+  }
+  const rest=t.replace(/[^\p{L}\p{N}\s-]/gu,' ').split(/\s+/).filter(w=>w.length>2&&!STOP.has(w));
+  const qt=s=>s.includes(' ')?`"${s}"`:s;
+  p.terms=[...phrases,...rest];
+  p.es=[...phrases.map(qt),...rest].join(' AND ');
+  p.en=tr.length?[...tr.map(qt),...rest].join(' AND '):'';
+  p.search=p.en&&p.en!==p.es?`(${p.es}) OR (${p.en})`:p.es;
+  return p;
+}
+
+/* ---------- Agente de búsqueda ---------- */
+const SEL='id,doi,display_name,publication_year,authorships,primary_location,cited_by_count,open_access,primary_topic,type';
+function url(path,params,key){const u=new URL(API+path);for(const[k,v]of Object.entries(params))if(v)u.searchParams.set(k,v);if(key)u.searchParams.set('api_key',key);return u;}
+const shown=u=>{const c=new URL(u);if(c.searchParams.has('api_key'))c.searchParams.set('api_key','•••');return decodeURIComponent(c.toString());};
+async function get(u){const r=await fetch(u);if(!r.ok){let m='';try{m=(await r.json()).message||'';}catch(e){}const er=new Error(`HTTP ${r.status}${m?' — '+m:''}`);er.status=r.status;throw er;}return r.json();}
+async function search(p,n,key){
+  const base={filter:p.filters.join(','),search:p.search};
+  let u=url('/works',{...base,sort:p.sort,per_page:n,select:SEL},key);
+  L('Búsqueda',`GET <code>${esc(shown(u))}</code>`);
+  let data;
+  try{data=await get(u);}
+  catch(e){
+    if(e.status===400&&p.search!==p.es){L('Búsqueda',`La consulta booleana falló (${esc(e.message)}). Reintento solo con términos en español.`);p.search=p.es;base.search=p.es;u=url('/works',{...base,sort:p.sort,per_page:n,select:SEL},key);L('Búsqueda',`GET <code>${esc(shown(u))}</code>`);data=await get(u);}
+    else throw e;
+  }
+  L('Búsqueda',`OpenAlex respondió: <b>${data.meta.count.toLocaleString('es')}</b> coincidencias; recibidos ${data.results.length} registros.`);
+  /* Re-planificación del coordinador si hay pocos resultados */
+  const qt=x=>x.includes(' ')?`"${x}"`:x;
+  const tries=[];
+  const spec=p.terms.filter(t=>!GEN.has(t));
+  if(spec.length&&spec.length<p.terms.length)tries.push({why:'quito palabras genéricas y exijo solo los términos específicos',s:spec.map(qt).join(' AND ')});
+  {const o=spec.length?spec:p.terms;if(o.length>1)tries.push({why:'acepto trabajos que contengan cualquiera de los términos específicos, ordenados por relevancia',s:o.map(qt).join(' OR '),rel:true});}
+  for(const t of tries){
+    if(data.meta.count>=n)break;
+    L('Coordinador',`Solo ${data.meta.count} resultado(s). Replanifico: ${t.why}.`);
+    const u2=url('/works',{...base,search:t.s,sort:t.rel?'':p.sort,per_page:n,select:SEL},key);
+    L('Búsqueda',`GET <code>${esc(shown(u2))}</code>`);
+    try{const d2=await get(u2);if(d2.meta.count>data.meta.count){data=d2;base.search=t.s;p.search=t.s;if(t.rel){p.ord='rel';p.sort='';}p.relaxed=t.why;}
+      L('Búsqueda',`OpenAlex respondió: <b>${d2.meta.count.toLocaleString('es')}</b> coincidencias.`);}
+    catch(e){L('Búsqueda',`Falló el reintento (${esc(e.message)}).`);}
+  }
+  let years=[];
+  try{const g=url('/works',{...base,group_by:'publication_year'},key);L('Búsqueda',`GET <code>${esc(shown(g))}</code>`);years=(await get(g)).group_by||[];}
+  catch(e){L('Búsqueda',`No se pudo obtener la distribución por año (${esc(e.message)}).`);}
+  return{count:data.meta.count,works:data.results,years};
+}
+
+/* ---------- Agente de síntesis (reglas, solo afirma lo recuperado) ---------- */
+const authorsOf=w=>(w.authorships||[]).map(a=>a.author?.display_name||a.raw_author_name).filter(Boolean);
+const srcOf=w=>w.primary_location?.source?.display_name||'';
+const linkOf=w=>w.doi||w.primary_location?.landing_page_url||w.id;
+function apa(w){const a=authorsOf(w);let s=a.length?(a.length>6?a.slice(0,6).join(', ')+' et al.':a.join(', ')):'Sin autor registrado';return `${s} (${w.publication_year||'s. f.'}). ${w.display_name||'Sin título'}.${srcOf(w)?' '+srcOf(w)+'.':''} ${linkOf(w)}`;}
+function top(arr,k=3){const m=new Map();arr.forEach(x=>{if(x)m.set(x,(m.get(x)||0)+1);});return[...m.entries()].sort((a,b)=>b[1]-a[1]).slice(0,k);}
+const cite=ix=>`<sup>${ix.map(i=>`<a href="#r${i+1}">[${i+1}]</a>`).join('')}</sup>`;
+function synth(p,r){
+  const W=r.works,N=W.length,out=[];
+  if(!N)return{html:`<p>OpenAlex no devolvió publicaciones para esta consulta. Prueba con menos términos, otro periodo o sin filtro de país.</p>`,ver:'Sin registros que verificar.'};
+  const ordTxt={rel:'por relevancia',cit:'por número de citas',rec:'de la más reciente a la más antigua'}[p.ord];
+  out.push(`<p>OpenAlex registra <b>${r.count.toLocaleString('es')}</b> publicaciones que coinciden con la búsqueda${p.cname?` y tienen al menos una autoría afiliada a ${esc(p.cname)}`:''}${p.y0||p.y1?` en el periodo ${esc(p.filters[0].split(':')[1])}`:''}. Esta síntesis se basa en las ${N} primeras, ordenadas ${ordTxt}.${p.relaxed?` Como la búsqueda exacta daba pocos resultados, el coordinador la amplió (${esc(p.relaxed)}); revisa la pertinencia de cada trabajo.`:''}</p>`);
+  const ys=r.years.filter(y=>+y.key>1900).sort((a,b)=>b.count-a.count);
+  if(ys.length>1){const pk=ys[0];out.push(`<p>El año con más publicaciones es <b>${esc(pk.key)}</b> (${pk.count.toLocaleString('es')} registros), según la agregación por año de OpenAlex.</p>`);}
+  const tp=top(W.map(w=>w.primary_topic?.display_name));
+  if(tp.length){out.push(`<p>Los temas principales que OpenAlex asigna a estos trabajos son ${tp.map(([t,c])=>`«${esc(t)}»${cite(W.map((w,i)=>w.primary_topic?.display_name===t?i:-1).filter(i=>i>=0).slice(0,3))}`).join(', ')}.</p>`);}
+  const byC=W.map((w,i)=>[w.cited_by_count||0,i]).sort((a,b)=>b[0]-a[0]).slice(0,3).filter(x=>x[0]>0);
+  if(byC.length){out.push(`<p>Entre los recuperados, los más citados son ${byC.map(([c,i])=>`«${esc(W[i].display_name)}» (${W[i].publication_year}, ${c.toLocaleString('es')} citas)${cite([i])}`).join('; ')}.</p>`);}
+  const ts=top(W.map(srcOf).filter(Boolean),2).filter(x=>x[1]>1);
+  const ti=top(W.flatMap(w=>[...new Set((w.authorships||[]).flatMap(a=>(a.institutions||[]).map(x=>x.display_name)))]),3).filter(x=>x[1]>1);
+  const ta=top(W.flatMap(authorsOf),3).filter(x=>x[1]>1);
+  const bits=[];
+  if(ts.length)bits.push(`las fuentes que más se repiten son ${ts.map(([s,c])=>`${esc(s)} (${c})`).join(' y ')}`);
+  if(ti.length)bits.push(`las instituciones más frecuentes son ${ti.map(([s,c])=>`${esc(s)} (${c})`).join(', ')}`);
+  if(ta.length)bits.push(`los autores con más de un trabajo son ${ta.map(([s,c])=>`${esc(s)} (${c})`).join(', ')}`);
+  if(bits.length)out.push(`<p>En la muestra, ${bits.join('; ')}.</p>`);
+  const oa=W.filter(w=>w.open_access?.is_oa).length;
+  out.push(`<p>${oa} de ${N} trabajos (${Math.round(oa/N*100)} %) están en acceso abierto.</p>`);
+  const noDoi=W.filter(w=>!w.doi).length,noAu=W.filter(w=>!authorsOf(w).length).length;
+  const ver=`Verificación: las ${N} referencias enlazan a su DOI o a su ficha en OpenAlex. ${noDoi?`${noDoi} no tienen DOI registrado (se enlaza la página de origen o la ficha de OpenAlex). `:'Todas tienen DOI. '}${noAu?`${noAu} no tienen autores registrados en OpenAlex. `:''}Los datos son metadatos tal como los entrega OpenAlex; conviene revisar cada fuente antes de citarla.`;
+  return{html:out.join(''),ver};
+}
+
+/* ---------- Render ---------- */
+function render(p,r,s){
+  const yr=p.filters[0].startsWith('publication_year')?p.filters[0].split(':')[1]:'todos';
+  const chips=[`Términos: ${p.terms.join(', ')||'—'}`,`Periodo: ${yr}`,`País: ${p.cname||'cualquiera'}`,`Orden: ${{rel:'relevancia',cit:'citas',rec:'recientes'}[p.ord]}`,p.oa?'Solo acceso abierto':'',p.relaxed?'Búsqueda ampliada':'',...p.notes];
+  $('plan').innerHTML=chips.filter(Boolean).map(c=>`<span>${esc(c)}</span>`).join('');
+  $('syn').innerHTML=s.html;$('ver').textContent=s.ver;
+  const ys=r.years.filter(y=>+y.key>1900).sort((a,b)=>b.key-a.key).slice(0,10);const mx=Math.max(1,...ys.map(y=>y.count));
+  $('yrs').innerHTML=ys.length?ys.map(y=>`<div class="bar"><span>${esc(y.key)}</span><i style="width:${(y.count/mx*100).toFixed(1)}%"></i><b>${(+y.count).toLocaleString('es')}</b></div>`).join(''):'<p class="small">Sin datos de distribución.</p>';
+  $('tb').innerHTML=r.works.map((w,i)=>{const a=authorsOf(w);const l=linkOf(w);const ok=/^https:\/\//.test(l);
+    return `<tr><td class="n">${i+1}</td><td>${esc(w.display_name)}</td><td>${esc(a.slice(0,3).join(', '))}${a.length>3?' et al.':''}</td><td class="n">${esc(w.publication_year)}</td><td>${esc(srcOf(w))}</td><td class="n">${(w.cited_by_count||0).toLocaleString('es')}</td><td>${ok?`<a href="${esc(l)}" target="_blank" rel="noopener">${w.doi?'DOI':'Ver'}</a>`:''}</td></tr>`;}).join('');
+  $('refs').innerHTML=r.works.map((w,i)=>{const l=linkOf(w);const t=esc(apa(w).replace(l,''));return `<li id="r${i+1}">${t}${/^https:\/\//.test(l)?`<a href="${esc(l)}" target="_blank" rel="noopener">${esc(l)}</a>`:''}</li>`;}).join('');
+  $('res').hidden=false;
+}
+$('cp').addEventListener('click',async()=>{const txt=[...$('refs').children].map((li,i)=>`[${i+1}] ${li.textContent}`).join('\n');try{await navigator.clipboard.writeText(txt);$('cp').textContent='Copiadas';}catch(e){$('cp').textContent='No se pudo copiar';}setTimeout(()=>$('cp').textContent='Copiar referencias',1800);});
+
+/* ---------- Orquestación ---------- */
+$('f').addEventListener('submit',async ev=>{
+  ev.preventDefault();
+  const q=$('q').value.trim();if(!q){$('msg').textContent='Escribe una pregunta de investigación.';return;}
+  const key=$('key').value.trim();try{key?localStorage.setItem('oa_key',key):localStorage.removeItem('oa_key');}catch(e){}
+  $('go').disabled=true;$('msg').textContent='Trabajando…';log.innerHTML='';
+  Object.keys(st).forEach(k=>st[k]='');Object.keys(ed).forEach(k=>ed[k]='');draw();
+  try{
+    set('coord','run');L('Coordinador',`Pregunta recibida: «${esc(q)}».`);
+    const p=plan(q,{oa:$('oa').checked,ord:$('ord').value});
+    L('Coordinador',`Plan: términos [${esc(p.terms.join(', '))}]; filtros <code>${esc(p.filters.join(','))}</code>${p.sort?`; orden <code>${esc(p.sort)}</code>`:'; orden por relevancia'}.`);
+    if(!p.terms.length)throw new Error('No identifiqué términos de búsqueda. Reformula la pregunta con palabras clave.');
+    if(!key)L('Coordinador','Aviso: sin clave de API el cupo diario de OpenAlex es muy limitado.');
+    set('coord','done');edge('a','on');set('busq','run');
+    L('Coordinador','Delego la recuperación al <b>Agente de búsqueda</b>. Regla: devolver solo registros reales con título, autores, año y enlace.');
+    const r=await search(p,+$('n').value,key);
+    edge('a','');set('busq','done');edge('b','on');set('sint','run');
+    L('Coordinador','Delego al <b>Agente de síntesis</b>. Regla: cada afirmación debe apoyarse en un registro recuperado y citarlo.');
+    const s=synth(p,r);
+    L('Síntesis',`Síntesis lista con ${r.works.length} referencias numeradas y enlazadas.`);
+    edge('b','');set('sint','done');edge('c','on');
+    L('Coordinador','Reviso que cada referencia tenga enlace verificable y publico el resultado.');
+    render(p,r,s);setTimeout(()=>edge('c',''),1200);
+    $('msg').textContent='Listo.';$('res').scrollIntoView({behavior:'smooth',block:'start'});
+  }catch(e){
+    const k=Object.keys(st).find(k=>st[k]==='run')||'coord';set(k,'err');
+    let m=e.message;if(e.status===429||e.status===403)m+='. Probablemente se agotó el cupo diario: agrega tu clave gratuita de OpenAlex.';
+    if(e instanceof TypeError)m='No se pudo conectar con OpenAlex. Revisa tu conexión.';
+    L('Sistema',`<span style="color:var(--er)">Error: ${esc(m)}</span>`);$('msg').textContent='Error: '+m;
+  }finally{$('go').disabled=false;}
+});
+}
+</script>
+</body>
+</html>
