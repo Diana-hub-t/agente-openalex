@@ -175,9 +175,10 @@ function L(who,html){const t=new Date().toLocaleTimeString('es-EC',{hour12:false
 /* ---------- Coordinador: interpreta la pregunta ---------- */
 const COUNTRIES={ecuador:'EC',colombia:'CO','perú':'PE',peru:'PE','méxico':'MX',mexico:'MX',chile:'CL',argentina:'AR','españa':'ES',espana:'ES',brasil:'BR',bolivia:'BO',uruguay:'UY',venezuela:'VE','latinoamérica':'LATAM','américa latina':'LATAM',latinoamerica:'LATAM'};
 const LATAM='AR|BO|BR|CL|CO|CR|CU|DO|EC|GT|HN|MX|NI|PA|PE|PY|SV|UY|VE';
-const STOP=new Set('publicaciones publicación artículos artículo estudios estudio investigaciones investigación trabajos papers literatura sobre acerca de del la las el los en y o e con para por un una unos unas que se su sus al lo a desde entre hasta recientes reciente últimos ultimos años año más mas citadas citados citadas influyentes recientemente acceso abierto open access hoy actuales actual nuevas nuevos cuáles cuales qué que quiero busca buscar encuentra muestra dame lista'.split(' '));
+const STOP=new Set('publicaciones publicación artículos artículo estudios estudio investigaciones investigación trabajos papers literatura sobre acerca de del la las el los en y o e con para por un una unos unas que se su sus al lo a desde entre hasta recientes reciente últimos ultimos años año más mas citadas citados citadas influyentes recientemente acceso abierto open access hoy actuales actual nuevas nuevos tipo tipos cuáles cuales qué que quiero busca buscar encuentra muestra dame lista'.split(' '));
 const GEN=new Set('análisis analisis estudio uso aplicación aplicacion efecto efectos tipo tipos modelo modelos método metodo métodos enfoque propuesta caso casos sistema sistemas evaluación basado basada basados basadas mediante través nivel niveles forma formas papel rol'.split(' '));
-const EN={'inteligencia artificial generativa':'generative artificial intelligence','ia generativa':'generative AI','inteligencia artificial':'artificial intelligence','aprendizaje automático':'machine learning','aprendizaje profundo':'deep learning','educación superior':'higher education','integridad académica':'academic integrity','gobernanza':'governance','universidades':'universities','universidad':'university','educación':'education','ética':'ethics','agentes':'agents','investigación científica':'scientific research','estudiantes':'students','docentes':'teachers','evaluación':'assessment','salud':'health','modelos de lenguaje':'language models','ia':'AI'};
+const EN={'inteligencia artificial generativa':'generative artificial intelligence','ia generativa':'generative AI','inteligencia artificial':'artificial intelligence','aprendizaje automático':'machine learning','aprendizaje profundo':'deep learning','educación superior':'higher education','integridad académica':'academic integrity','investigación científica':'scientific research','modelos de lenguaje':'language models','análisis de sensibilidad':'sensitivity analysis','manipuladores paralelos':'parallel manipulators','manipulador paralelo':'parallel manipulator','robots paralelos':'parallel robots','robot paralelo':'parallel robot','diseño industrial':'industrial design','impresión 3d':'3D printing','realidad virtual':'virtual reality','realidad aumentada':'augmented reality','visión artificial':'computer vision','energía renovable':'renewable energy','cambio climático':'climate change','diseño de producto':'product design'};
+const WD={'ia':'AI','gobernanza':'governance','universidades':'universities','universidad':'university','educación':'education','ética':'ethics','agentes':'agents','estudiantes':'students','docentes':'teachers','evaluación':'assessment','salud':'health','sensibilidad':'sensitivity','error':'error','errores':'errors','manipuladores':'manipulators','manipulador':'manipulator','paralelos':'parallel','paralelo':'parallel','robot':'robot','robots':'robots','robótica':'robotics','cinemático':'kinematic','cinemática':'kinematics','dinámico':'dynamic','dinámica':'dynamics','control':'control','calibración':'calibration','precisión':'accuracy','rigidez':'stiffness','optimización':'optimization','diseño':'design','simulación':'simulation','trayectoria':'trajectory','trayectorias':'trajectories','incertidumbre':'uncertainty','tolerancias':'tolerances','fabricación':'manufacturing','materiales':'materials','ergonomía':'ergonomics','producto':'product','productos':'products','usuarios':'users','usuario':'user','sostenibilidad':'sustainability','energía':'energy','agua':'water','aprendizaje':'learning','análisis':'analysis','modelo':'model','modelos':'models','integridad':'integrity','privacidad':'privacy','datos':'data','algoritmos':'algorithms','sensores':'sensors','prótesis':'prosthesis','accesibilidad':'accessibility','innovación':'innovation','emprendimiento':'entrepreneurship','empleabilidad':'employability'};
 function plan(q,opt){
   const low=q.toLowerCase();const p={q,filters:[],notes:[]};
   let m;
@@ -193,19 +194,19 @@ function plan(q,opt){
   p.filters.push('type:article|review|book-chapter|preprint');
   const ord=opt.ord!=='auto'?opt.ord:/citad|influyent|impacto/.test(low)?'cit':/reciente|[úu]ltim/.test(low)?'rec':'rel';
   p.ord=ord;p.sort=ord==='cit'?'cited_by_count:desc':ord==='rec'?'publication_date:desc':'';
+  const qt=x=>x.includes(' ')?`"${x}"`:x;
   let t=low.replace(/entre\s+\d{4}\s+y\s+\d{4}|(desde|a partir de|después de)\s+(el\s+)?\d{4}|[úu]ltimos?\s+\d{1,2}\s+años|\b(19|20)\d{2}\b/g,' ');
   for(const k of Object.keys(COUNTRIES))t=t.split(k).join(' ');
-  const phrases=[];const tr=[];
+  const terms=[];
   for(const[es,en]of Object.entries(EN).sort((a,b)=>b[0].length-a[0].length)){
     const re=new RegExp(`(^|[^\\p{L}])${es}(?=[^\\p{L}]|$)`,'u');
-    if(re.test(t)){phrases.push(es);tr.push(en);t=t.replace(re,' ');}
+    if(re.test(t)){terms.push({es,en});t=t.replace(re,' ');}
   }
-  const rest=t.replace(/[^\p{L}\p{N}\s-]/gu,' ').split(/\s+/).filter(w=>w.length>2&&!STOP.has(w));
-  const qt=s=>s.includes(' ')?`"${s}"`:s;
-  p.terms=[...phrases,...rest];
-  p.es=[...phrases.map(qt),...rest].join(' AND ');
-  p.en=tr.length?[...tr.map(qt),...rest].join(' AND '):'';
-  p.search=p.en&&p.en!==p.es?`(${p.es}) OR (${p.en})`:p.es;
+  t.replace(/[^\p{L}\p{N}\s-]/gu,' ').split(/\s+/).filter(w=>w.length>2&&!STOP.has(w)||w==='ia').forEach(w=>terms.push({es:w,en:WD[w]||w}));
+  p.T=terms;p.terms=terms.map(x=>x.es);
+  const build=T=>{const es=T.map(x=>qt(x.es)).join(' AND '),en=T.map(x=>qt(x.en)).join(' AND ');return en!==es?`(${es}) OR (${en})`:es;};
+  p.build=build;p.es=terms.map(x=>qt(x.es)).join(' AND ');
+  p.search=build(terms);
   return p;
 }
 
@@ -226,11 +227,9 @@ async function search(p,n,key){
   }
   L('Búsqueda',`OpenAlex respondió: <b>${data.meta.count.toLocaleString('es')}</b> coincidencias; recibidos ${data.results.length} registros.`);
   /* Re-planificación del coordinador si hay pocos resultados */
-  const qt=x=>x.includes(' ')?`"${x}"`:x;
   const tries=[];
-  const spec=p.terms.filter(t=>!GEN.has(t));
-  if(spec.length&&spec.length<p.terms.length)tries.push({why:'quito palabras genéricas y exijo solo los términos específicos',s:spec.map(qt).join(' AND ')});
-  {const o=spec.length?spec:p.terms;if(o.length>1)tries.push({why:'acepto trabajos que contengan cualquiera de los términos específicos, ordenados por relevancia',s:o.map(qt).join(' OR '),rel:true});}
+  const spec=p.T.filter(t=>!GEN.has(t.es));
+  if(spec.length&&spec.length<p.T.length)tries.push({why:'quito palabras genéricas y exijo solo los términos específicos',s:p.build(spec)});
   for(const t of tries){
     if(data.meta.count>=n)break;
     L('Coordinador',`Solo ${data.meta.count} resultado(s). Replanifico: ${t.why}.`);
